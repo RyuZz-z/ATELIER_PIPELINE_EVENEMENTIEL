@@ -89,3 +89,27 @@ def test_read_secret_prefers_file(tmp_path, monkeypatch):
     monkeypatch.setenv("AWS_ACCESS_KEY_ID", "from-env")
     assert api.read_secret("aws_access_key_id", "AWS_ACCESS_KEY_ID") == "from-file"
     assert api.read_secret("absent", "AWS_ACCESS_KEY_ID") == "from-env"
+
+
+def test_healthz_503_when_bucket_missing(client):
+    boto3.client("s3").delete_bucket(Bucket="uploads")
+    resp = client.get("/healthz")
+    assert resp.status_code == 503
+    assert resp.get_json()["status"] == "error"
+
+
+def test_upload_503_when_storage_down(client):
+    boto3.client("s3").delete_bucket(Bucket="uploads")
+    assert upload(client).status_code == 503
+
+
+def test_upload_sanitizes_filename(client):
+    job_id = upload(client, name="../../etc/passwd").get_json()["job_id"]
+    assert client.get(f"/status/{job_id}").get_json()["filename"] == "etc_passwd"
+
+
+def test_http_requests_total_uses_route_pattern(client):
+    client.get("/status/abc")
+    text = client.get("/metrics").get_data(as_text=True)
+    assert 'route="/status/<job_id>"' in text
+    assert 'code="404"' in text
