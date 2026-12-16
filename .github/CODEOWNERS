@@ -10,7 +10,7 @@
 /api/                    @LOGIN_API
 
 # Rôle 2 — Worker
-/worker/                 @LOGIN_WORKER
+/worker/                 @selyanboudia92-afk
 
 # Rôle 3 — Plateforme
 /infra/                  @LOGIN_INFRA
