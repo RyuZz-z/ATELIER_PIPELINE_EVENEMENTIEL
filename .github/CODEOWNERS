@@ -7,16 +7,16 @@
 # docs/, tests/ et RENDU.md n'ont pas de propriétaire : toute l'équipe les relit.
 
 # Rôle 1 — API
-/api/                    @LOGIN_API
+/api/                    @BernHardinhoOo
 
 # Rôle 2 — Worker
-/worker/                 @LOGIN_WORKER
+/worker/                 @selyanboudia92-afk
 
 # Rôle 3 — Plateforme
-/infra/                  @LOGIN_INFRA
-/compose.yml             @LOGIN_INFRA
-/stack.yml               @LOGIN_INFRA
+/infra/                  @sangfatoumata
+/compose.yml             @sangfatoumata
+/stack.yml               @sangfatoumata
 
 # Rôle 4 — CI & Ops
-/.github/workflows/      @LOGIN_OPS
-/observability/          @LOGIN_OPS
+/.github/workflows/      @RyuZz-z
+/observability/          @RyuZz-z

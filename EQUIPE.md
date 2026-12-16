@@ -10,25 +10,25 @@
 
 | Login GitHub | Rôle(s) | Prénom Nom |
 |---|---|---|
-| @LOGIN_API | API | <nom prénom> |
+| @BernHardinhoOo | API | Matteo Savary |
 
 ### Rôle 2 — Worker
 
 | Login GitHub | Rôle(s) | Prénom Nom |
 |---|---|---|
-| @LOGIN_WORKER | Worker | <nom prénom> |
+| @selyanboudia92-afk | Worker | Selyan Boudia |
 
 ### Rôle 3 — Plateforme
 
 | Login GitHub | Rôle(s) | Prénom Nom |
 |---|---|---|
-| @LOGIN_INFRA | Plateforme | <nom prénom> |
+| @sangfatoumata | Plateforme | Sangare Fatoumata |
 
 ### Rôle 4 — CI & Ops
 
 | Login GitHub | Rôle(s) | Prénom Nom |
 |---|---|---|
-| @LOGIN_OPS | CI & Ops | <nom prénom> |
+| @RyuZz-z | CI & Ops | Glouzouic Mateo |
 
 <!--
 Règles :
