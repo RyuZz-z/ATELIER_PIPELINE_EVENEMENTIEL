@@ -1,0 +1,34 @@
+# Une approbation doit dire ce qui a été vérifié : sous 20 caractères (« LGTM », « ok »…),
+# un commentaire le rappelle sur la PR. Ce n'est pas un check : rien n'est bloqué, mais la
+# review compte pour la note (README, règle 5) et ./scripts/check.sh team la signale.
+# Propriétaire : rôle CI & Ops (voir .github/CODEOWNERS)
+name: review-hygiene
+
+on:
+  pull_request_review:
+    types: [submitted, edited]
+
+permissions:
+  pull-requests: write
+
+jobs:
+  review:
+    if: github.event.review.state == 'approved'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Approbation substantielle (≥ 20 caractères)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          REVIEWER: ${{ github.event.review.user.login }}
+          BODY: ${{ github.event.review.body }}
+        run: |
+          n=$(printf '%s' "$BODY" | tr -d '[:space:]' | wc -m)
+          if [ "$n" -ge 20 ]; then echo "✅ Approbation commentée ($n caractères)"; exit 0; fi
+          echo "::warning::Approbation de @$REVIEWER trop courte ($n caractères)"
+          # Fork : jeton en lecture seule, le commentaire est impossible (le warning suffit)
+          msg="@$REVIEWER : approbation de $n caractères. Un « LGTM » seul ne compte pas pour la note (README, règle 5)."
+          msg+=" Complétez avec **ce que vous avez vérifié et comment** (*Review changes → Comment*),"
+          msg+=" posez une question ou proposez une amélioration."
+          gh pr comment "$PR" -R "$REPO" --body "$msg" || true

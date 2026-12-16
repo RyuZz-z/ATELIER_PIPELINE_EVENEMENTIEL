@@ -1,0 +1,304 @@
+# Règles d'équipe vérifiées sur chaque Pull Request (voir README, « Règles du jeu »)
+name: pr-hygiene
+
+on:
+  # toutes les PR, quelle que soit la branche cible (main, develop…)
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+
+jobs:
+  hygiene:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha }}
+
+      - name: "PR depuis le dépôt de l'équipe (pas de fork)"
+        env:
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          if [ "$HEAD_REPO" != "$REPO" ]; then
+            echo "::error::Cette PR vient d'un fork ($HEAD_REPO) : travaillez directement dans $REPO."
+            echo "1. Acceptez l'invitation de collaborateur : https://github.com/$REPO/invitations"
+            echo "2. git remote set-url origin https://github.com/$REPO && git push -u origin HEAD"
+            echo "3. Rouvrez la PR depuis cette branche, puis fermez celle-ci."
+            exit 1
+          fi
+          echo "✅ PR ouverte depuis $REPO"
+
+      - name: "Commits conventionnels : type(scope): message"
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # pas de « ^ » dans re : il est concaténé après le hash (GNU grep n'y verrait plus une ancre)
+          re='(feat|fix|docs|test|refactor|chore|ci|perf)\((api|worker|infra|ci|ops|docs|team)\)!?: .{3,}'
+          bad=$(git log --no-merges --format='%h %s' "$BASE..$HEAD" | grep -Ev "^[0-9a-f]+ $re" || true)
+          if [ -n "$bad" ]; then
+            echo "::error::Commits non conformes (attendu : type(scope): message) :"
+            echo "$bad"
+            echo "Corrigez (regroupe la branche en un seul commit) :"
+            echo "  git fetch origin && git reset --soft origin/main"
+            echo "  git commit -m 'chore(team): add <login> as <rôle>' && git push --force-with-lease"
+            exit 1
+          fi
+          echo "✅ Tous les commits respectent la convention"
+
+      - name: "Description de PR liée à une issue (Closes #N ou Refs #N)"
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          # Commentaires HTML du template ignorés ; Refs #N : PR d'équipe de la séquence 0 (l'issue reste ouverte)
+          body=$(perl -0pe 's/<!--.*?-->//gs' <<<"$PR_BODY")
+          refs=$(grep -Eio '(close[sd]?|fix(e[sd])?|resolve[sd]?|refs?) #[0-9]+' <<<"$body" | grep -Eo '[0-9]+$' | sort -u || true)
+          if [ -z "$refs" ]; then
+            echo "::error::La description de la PR doit contenir « Closes #<numéro d'issue> »"
+            echo "(séquence 0, PR d'équipe : « Refs #<numéro de l'issue Constituer l'équipe> »)"
+            echo "Lignes trouvées qui ressemblent à une référence :"
+            grep -Ein '(close|fix|resolve|ref)' <<<"$body" || echo "  (aucune)"
+            exit 1
+          fi
+          err=0
+          for n in $refs; do
+            kind=$(gh api "repos/$REPO/issues/$n" --jq 'if .pull_request then "pr" else "issue" end' 2>/dev/null || echo none)
+            case $kind in
+              issue) echo "✅ #$n est une issue" ;;
+              pr) echo "::error::#$n est une Pull Request, pas une issue : référencez l'issue que cette PR traite"; err=1 ;;
+              *) echo "::error::#$n n'existe pas dans $REPO"; err=1 ;;
+            esac
+            case $kind in
+              pr | none)
+                echo "Issues ouvertes de $REPO :"
+                gh issue list -R "$REPO" --state open -L 20 --json number,title --jq '.[] | "  #\(.number) \(.title)"' || true
+                echo "Pas d'issue « Constituer l'équipe » ? Créez-la (README 0.1, étape 5), puis corrigez la description :"
+                echo "  gh pr edit ${PR_NUMBER} --body \"Refs #<numéro de l'issue>\"   (le check repart tout seul)" ;;
+            esac
+          done
+          exit "$err"
+
+      - name: "Équipe : logins GitHub valides et cohérents (PR qui modifie l'équipe)"
+        # Pas sur le dépôt modèle lui-même : son équipe n'est faite que de placeholders
+        if: ${{ !github.event.repository.is_template }}
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! git diff --name-only "$BASE"...HEAD | grep -Eq '^(\.github/CODEOWNERS|EQUIPE\.md|equipe/)'; then
+            echo "PR hors équipe : rien à vérifier"; exit 0
+          fi
+          # Un login GitHub : lettres, chiffres, tirets (pas de « _ »), précédé de @
+          re='^@[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?$'
+          placeholder='^@LOGIN_(API|WORKER|INFRA|OPS)$'
+          err=0
+          fail() { echo "::error::$*"; err=1; }
+          lower() { tr '[:upper:]' '[:lower:]'; }
+
+          # Propriétaires de CODEOWNERS (hors commentaires) et 1re colonne du tableau de EQUIPE.md
+          owners=$(grep -Ev '^[[:space:]]*(#|$)' .github/CODEOWNERS | awk '{for (i = 2; i <= NF; i++) print $i}' | sort -u)
+          rows=$(grep -E '^\|' EQUIPE.md | grep -Ev '^\|[[:space:]]*(Login GitHub|-)')
+          members=$(cut -d'|' -f2 <<<"$rows" | sed 's/[[:space:]]//g; /^$/d' | sort -u)
+
+          for o in $owners; do
+            grep -Eq "$placeholder|$re" <<<"$o" ||
+              fail "CODEOWNERS : « $o » n'est pas un login GitHub (attendu : @login exact, ex. @alice-m)"
+          done
+          for m in $members; do
+            grep -Eq "$placeholder|$re" <<<"$m" ||
+              fail "EQUIPE.md : « $m » n'est pas un login GitHub (attendu : @login exact, ex. @alice-m)"
+          done
+          # Nom rempli mais placeholder conservé : | @LOGIN_API | API | Alice Martin |
+          grep -E '^\|[[:space:]]*@LOGIN_' <<<"$rows" | grep -v '<nom' | while read -r l; do
+            echo "::error::EQUIPE.md : nom rempli mais login laissé en placeholder : $l"
+          done | grep . && err=1
+
+          # Chaque vrai login doit exister sur GitHub
+          real=$( { echo "$owners"; echo "$members"; } | grep -E "$re" | grep -Ev "$placeholder" | sort -fu)
+          for l in $real; do
+            gh api "users/${l#@}" --silent 2>/dev/null || fail "« $l » : ce compte GitHub n'existe pas (faute de frappe ?)"
+          done
+
+          # Mêmes membres dans les deux fichiers
+          o_real=$(grep -E "$re" <<<"$owners" | grep -Ev "$placeholder" | lower | sort -u)
+          m_real=$(grep -E "$re" <<<"$members" | grep -Ev "$placeholder" | lower | sort -u)
+          for l in $(comm -23 <(echo "$o_real") <(echo "$m_real")); do fail "$l est dans CODEOWNERS mais pas dans EQUIPE.md"; done
+          for l in $(comm -13 <(echo "$o_real") <(echo "$m_real")); do fail "$l est dans EQUIPE.md mais pas dans CODEOWNERS"; done
+
+          # L'auteur de la PR : sa ligne, ses dossiers, sa fiche
+          a="@$(lower <<<"$AUTHOR")"
+          grep -qx -- "$a" <<<"$m_real" || fail "Votre login @$AUTHOR n'est pas dans EQUIPE.md (1re colonne)"
+          grep -qx -- "$a" <<<"$o_real" || fail "Votre login @$AUTHOR n'est pas dans .github/CODEOWNERS"
+          ls equipe/ | grep -qix -- "$AUTHOR.md" || fail "Fiche equipe/$AUTHOR.md absente (nom de fichier = votre login)"
+
+          # Vos rôles (EQUIPE.md) : TOUS vos placeholders remplacés dans CODEOWNERS (équipe de 3 : INFRA et OPS)
+          # (sinon « Placeholders @LOGIN_ restants sur main » bloque ensuite toutes les PR de code de l'équipe)
+          codeowners=$(grep -Ev '^[[:space:]]*(#|$)' .github/CODEOWNERS)
+          while IFS='|' read -r _ _ role name _; do
+            r=$(lower <<<"$role")
+            for ph in $(grep -q api <<<"$r" && echo LOGIN_API) $(grep -q worker <<<"$r" && echo LOGIN_WORKER) \
+                      $(grep -Eq 'plateforme|infra' <<<"$r" && echo LOGIN_INFRA) $(grep -q ops <<<"$r" && echo LOGIN_OPS); do
+              left=$(grep -E "@$ph([^A-Za-z0-9_]|$)" <<<"$codeowners" || true)
+              [ -z "$left" ] ||
+                fail "CODEOWNERS : votre placeholder @$ph reste (remplacez-le par @$AUTHOR) : $(tr '\n' ';' <<<"$left")"
+            done
+            grep -q '[<>]' <<<"$name" && fail "EQUIPE.md : retirez les chevrons < > autour de votre nom :$name"
+          done < <(grep -Ei "^\|[[:space:]]*@$AUTHOR[[:space:]]*\|" EQUIPE.md || true)
+
+          # Une PR d'équipe ajoute ou corrige, elle ne fait disparaître aucun coéquipier (conflit mal résolu, branche
+          # partie d'une autre branche…). Départ volontaire : écrire « Retire @login » dans la description de la PR.
+          allowed=$(grep -Eio 'retire @[A-Za-z0-9-]+' <<<"$PR_BODY" | grep -Eo '@[A-Za-z0-9-]+' | lower || true)
+          removed=$( { git diff "$BASE"...HEAD -- EQUIPE.md | grep -E '^-\|'
+                       git diff "$BASE"...HEAD -- .github/CODEOWNERS | grep -E '^-[^-#]'; } \
+                     | grep -Eo '@[A-Za-z0-9_-]+' | grep -E "$re" | grep -v '^@LOGIN_' | lower | sort -u || true)
+          for l in $removed; do
+            grep -qx -- "$l" <<<"$o_real" || grep -qx -- "$l" <<<"$m_real" || grep -qx -- "$l" <<<"$allowed" ||
+              fail "$l a disparu de EQUIPE.md / CODEOWNERS dans cette PR : gardez les lignes de vos coéquipiers (conflit ? gardez les deux)"
+          done
+          while read -r st old _; do
+            f=$(basename "$old" .md)
+            [ "$(lower <<<"$f")" = "$(lower <<<"$AUTHOR")" ] || [ "$f" = _exemple ] || grep -qx -- "@$(lower <<<"$f")" <<<"$allowed" ||
+              fail "Cette PR supprime ou renomme la fiche d'un coéquipier ($old, $st) : ne touchez qu'à equipe/$AUTHOR.md"
+          done < <(git diff --name-status -M "$BASE"...HEAD -- equipe/ | grep -E '^(D|R)' || true)
+
+          # Un membre inscrit dont la ligne de EQUIPE.md passe à un autre login (second compte, compte d'un tiers…) :
+          # ses PR et reviews restent sous l'ancien login, et la note en dépend. Départ réel : « Retire @login ».
+          equipe_logins() {
+            grep -E "^$1\|" | grep -Eo '^.\|[[:space:]]*@[A-Za-z0-9-]+' | grep -Eo '@[A-Za-z0-9-]+' \
+              | grep -v '^@LOGIN_' | lower | sort -u || true
+          }
+          old=$(git diff "$BASE"...HEAD -- EQUIPE.md | equipe_logins '-')
+          new=$(git diff "$BASE"...HEAD -- EQUIPE.md | equipe_logins '\+')
+          for l in $old; do
+            grep -qx -- "$l" <<<"$new" && continue      # même membre : nom ou rôle corrigé
+            grep -qx -- "$l" <<<"$allowed" && continue  # départ déclaré
+            fail "EQUIPE.md : la ligne de $l passe à un autre login ($(tr '\n' ' ' <<<"$new"))." \
+              "Gardez un seul compte, celui de vos PR et reviews." \
+              "Départ réel d'un membre : « Retire $l » dans la description"
+          done
+          # Compte GitHub tout neuf : signalé sans bloquer (un étudiant peut créer son compte le jour même)
+          for l in $new; do
+            created=$(gh api "users/${l#@}" --jq .created_at 2>/dev/null || true)
+            [ -n "$created" ] || continue
+            if [ $(( $(date +%s) - $(date -d "$created" +%s) )) -lt 604800 ]; then
+              echo "::warning::$l : compte GitHub créé le ${created%%T*}." \
+                "Second compte ? Chacun travaille avec un seul login, celui de EQUIPE.md"
+            fi
+          done
+
+          [ "$err" = 0 ] && echo "✅ Logins valides et cohérents"
+          exit "$err"
+
+      - name: "Contrat : validé par les 4 rôles"
+        if: ${{ !github.event.repository.is_template }}
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if ! git diff --name-only "$BASE"...HEAD | grep -qx 'docs/CONTRAT.md'; then
+            echo "PR sans modification du contrat : rien à vérifier"; exit 0
+          fi
+          line=$(grep -m1 'Validé par' docs/CONTRAT.md || true)
+          if [ -z "$line" ]; then
+            echo "::error::docs/CONTRAT.md : la ligne « Validé par : API ☑ · Worker ☑ · Plateforme ☑ · CI & Ops ☑ » a disparu, remettez-la"
+            exit 1
+          fi
+          if grep -q '☐' <<<"$line"; then
+            echo "::error::docs/CONTRAT.md : chaque rôle coche sa case « Validé par » (☐ → ☑) avant le merge"
+            echo "$line"
+            exit 1
+          fi
+          echo "✅ Contrat validé par tous les rôles"
+
+      - name: "Aucune réponse effacée (RENDU.md) ni case décochée (contrat)"
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          # Fichiers communs : une branche partie d'un vieux main (ou un conflit mal résolu) remet « … » à la place
+          # de la réponse d'un coéquipier, ou ☐ à la place d'une case cochée. On compare à l'ancêtre commun.
+          mb=$(git merge-base "$BASE" HEAD)
+          count() { git show "$1:$2" 2>/dev/null | grep -c "$3" || true; }
+          err=0
+          if git diff --name-only "$mb" HEAD | grep -qx 'RENDU.md'; then
+            before=$(count "$mb" RENDU.md '^> …$'); after=$(count HEAD RENDU.md '^> …$')
+            if [ "$after" -gt "$before" ]; then
+              echo "::error::RENDU.md : cette PR efface $((after - before)) réponse(s) déjà rédigée(s) (remplacée(s) par « … »)"
+              git diff "$mb" HEAD -- RENDU.md | grep -E '^-> [^…]' | cut -c1-120 | head -10
+              echo "Repartez de main à jour et gardez les réponses des autres :"
+              echo "  git fetch origin && git checkout origin/main -- RENDU.md   # puis remettez VOTRE réponse"
+              err=1
+            fi
+          fi
+          if git diff --name-only "$mb" HEAD | grep -qx 'docs/CONTRAT.md' && ! grep -qi 'revalidation du contrat' <<<"$PR_BODY"; then
+            line_of() { git show "$1:docs/CONTRAT.md" 2>/dev/null | grep -m1 'Validé par' || true; }
+            before=$(line_of "$mb" | grep -o '☑' | wc -l); after=$(line_of HEAD | grep -o '☑' | wc -l)
+            if [ "$after" -lt "$before" ]; then
+              echo "::error::docs/CONTRAT.md : cette PR décoche $((before - after)) validation(s) d'un rôle (☑ → ☐)"
+              echo "avant : $(line_of "$mb")"; echo "après : $(line_of HEAD)"
+              echo "Conflit mal résolu ? Repartez de main : git fetch origin && git checkout origin/main -- docs/CONTRAT.md"
+              echo "Changement volontaire du contrat à faire revalider : écrivez « Revalidation du contrat » dans la description"
+              err=1
+            fi
+          fi
+          [ "$err" = 0 ] && echo "✅ Aucune réponse ni validation effacée"
+          exit "$err"
+
+      - name: Plus de placeholder @LOGIN_ dans CODEOWNERS et EQUIPE.md
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: |
+          # État ACTUEL de la branche cible (pas celui de l'ouverture de la PR) : un « Re-run »
+          # après le merge des PR d'équipe voit donc main à jour (voir hygiene-rerun.yml)
+          git fetch -q origin "$BASE_REF"
+          files=".github/CODEOWNERS EQUIPE.md"
+          # BASE...HEAD = seulement ce que la branche modifie (pas ce que main a reçu depuis)
+          if git diff --name-only "$BASE"...HEAD | grep -Eqx '\.github/CODEOWNERS|EQUIPE\.md'; then
+            # Séquence 0 : une PR qui remplit l'équipe a le droit de laisser les lignes des autres
+            # shellcheck disable=SC2086
+            left=$(grep -n '@LOGIN_' $files || true)
+            [ -z "$left" ] && { echo "✅ Aucun placeholder"; exit 0; }
+            echo "::warning::Placeholders restants (toléré dans une PR qui modifie l'équipe) :"
+            echo "$left"
+          else
+            # Les autres PR ne touchent pas à l'équipe : après le merge, ce sont les fichiers de main qui comptent
+            left=$(for f in $files; do git show "FETCH_HEAD:$f" | grep -n '@LOGIN_' | sed "s|^|$f (main):|"; done || true)
+            [ -z "$left" ] && { echo "✅ Aucun placeholder sur main"; exit 0; }
+            echo "::error::Placeholders @LOGIN_ restants sur main : mergez d'abord toutes les PR 0.3 (une par membre), puis relancez"
+            echo "$left"
+            exit 1
+          fi
+
+      - name: "Contrat validé sur main avant le code (séquence 0.4)"
+        if: ${{ !github.event.repository.is_template }}
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: |
+          # Les PR d'équipe et de documentation (dont celle du contrat) passent ; le code attend le contrat.
+          # Les fichiers de l'enseignant (scripts/sync-template.sh) passent aussi : ce ne sont pas des briques.
+          git fetch -q origin "$BASE_REF"
+          docs='^(EQUIPE\.md|README\.md|RENDU\.md|equipe/.*|docs/.*|\.github/CODEOWNERS|\.github/ISSUE_TEMPLATE/.*|\.github/pull_request_template\.md'
+          docs+='|\.github/workflows/(pr-hygiene|hygiene-rerun|review-hygiene)\.yml|scripts/(check\.sh|checks/.*|grafana-titles\.py|incident\.sh|sync-template\.sh))$'
+          if ! git diff --name-only "$BASE"...HEAD | grep -Evq "$docs"; then
+            echo "PR d'équipe ou de documentation : rien à vérifier"; exit 0
+          fi
+          line=$(git show FETCH_HEAD:docs/CONTRAT.md 2>/dev/null | grep -m1 'Validé par' || true)
+          if [ -n "$line" ] && ! grep -q '☐' <<<"$line"; then
+            echo "✅ Contrat validé sur main : $line"; exit 0
+          fi
+          echo "::error::Contrat d'interface non validé sur main : mergez d'abord la PR de docs/CONTRAT.md (README 0.4), puis le code"
+          echo "main : ${line:-ligne « Validé par » absente de docs/CONTRAT.md}"
+          echo "Le check se relance tout seul quand le contrat est mergé (workflow hygiene-rerun)."
+          exit 1

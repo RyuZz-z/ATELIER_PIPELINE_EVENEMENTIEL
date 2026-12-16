@@ -1,0 +1,22 @@
+# Propriétaires de code : chaque dossier appartient à un rôle.
+# Séquence 0 : chacun remplace SON placeholder par son login GitHub (dans sa propre PR).
+# Tout le jeton est remplacé : le placeholder LOGIN_API (avec son @) devient @alice-m,
+# login GitHub exact : pas @alice-m_API, ni @Alice, ni alice-m sans @.
+# Équipe de 3 : la même personne remplace les placeholders LOGIN_INFRA et LOGIN_OPS.
+# Chaque rôle a son bloc, séparé des autres : les PR de la séquence 0 ne se marchent pas dessus.
+# docs/, tests/ et RENDU.md n'ont pas de propriétaire : toute l'équipe les relit.
+
+# Rôle 1 — API
+/api/                    @LOGIN_API
+
+# Rôle 2 — Worker
+/worker/                 @LOGIN_WORKER
+
+# Rôle 3 — Plateforme
+/infra/                  @LOGIN_INFRA
+/compose.yml             @LOGIN_INFRA
+/stack.yml               @LOGIN_INFRA
+
+# Rôle 4 — CI & Ops
+/.github/workflows/      @LOGIN_OPS
+/observability/          @LOGIN_OPS

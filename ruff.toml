@@ -1,0 +1,14 @@
+# Configuration ruff du dépôt (lint Python en CI)
+target-version = "py312"
+line-length = 120
+
+[lint]
+select = ["E", "F", "W", "B", "UP"]
+
+# Code fourni à compléter : les imports et variables préparés pour vous ne sont pas encore
+# utilisés, ruff les signalerait (F401, F841) et le job `lint` serait rouge dès le départ.
+# TODO(ops): supprimer ce bloc quand l'API et le worker sont implémentés (séquence 2),
+#   puis vérifier que `ruff check api worker` reste vert.
+[lint.per-file-ignores]
+"api/app.py" = ["F401", "F841"]
+"worker/worker.py" = ["F401", "F841"]

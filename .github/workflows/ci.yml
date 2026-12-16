@@ -1,0 +1,115 @@
+# Pipeline d'intégration : lint -> tests -> build -> scan -> e2e -> push (main uniquement)
+# Propriétaire : rôle CI & Ops (voir .github/CODEOWNERS)
+name: ci
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  # toutes les PR, quelle que soit la branche cible (main, develop…)
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Une PR qui ne touche que l'équipe ou la doc ne relance pas lint, tests, build… :
+  # ci-ok est alors vert sans eux. Sur main et les tags, tout tourne toujours.
+  changes:
+    runs-on: ubuntu-24.04
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+      - id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          code=true
+          if [ "$EVENT" = pull_request ]; then
+            files=$(git diff --name-only "$BASE"...HEAD)
+            docs='^(EQUIPE\.md|README\.md|RENDU\.md|equipe/.*|docs/.*|\.github/CODEOWNERS|\.github/ISSUE_TEMPLATE/.*|\.github/pull_request_template\.md)$'
+            if [ -n "$files" ] && ! grep -Evq "$docs" <<<"$files"; then code=false; fi
+            echo "Fichiers modifiés :"; echo "$files"
+          fi
+          echo "code=$code" | tee -a "$GITHUB_OUTPUT"
+
+  lint:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.12"
+      - name: ruff (Python)
+        run: pip install ruff==0.17.6 && ruff check api worker
+      - name: yamllint (compose, stack, workflows)
+        run: pip install yamllint==1.38.0 && yamllint compose.yml stack.yml .github/workflows observability
+      - name: Titres Grafana sans accents (proxy Codespaces)
+        run: python3 scripts/grafana-titles.py
+      - name: hadolint (Dockerfiles)
+        run: |
+          for f in api/Dockerfile worker/Dockerfile; do
+            echo "--- $f"
+            docker run --rm -i hadolint/hadolint:v2.15.1 < "$f"
+          done
+
+  unit-tests:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        component: [api, worker]
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: ${{ matrix.component }}/requirements*.txt
+      - run: pip install -r ${{ matrix.component }}/requirements-dev.txt
+      - run: pytest -q ${{ matrix.component }}/tests
+
+  # TODO(ops): ajouter les jobs suivants (voir README, séquence 2) :
+  #   build : matrix [api, worker], docker/build-push-action avec cache GHA,
+  #           export de l'image en tarball (outputs: type=docker,dest=...) + upload-artifact ;
+  #   scan  : Trivy sur chaque tarball (aquasecurity/trivy-action, version épinglée),
+  #           rapport SARIF publié dans l'onglet Security, puis scan bloquant
+  #           severity CRITICAL, ignore-unfixed, exit-code 1 ;
+  #   e2e   : docker compose up -d --build --wait, tests/e2e.sh, logs si échec, down -v ;
+  #   push  : uniquement sur main (et tags v*), après e2e : ghcr.io/<owner>/<repo>/api et /worker,
+  #           tags sha-<court> et latest (semver sur tag v*) via docker/metadata-action.
+  #   Doc : https://docs.docker.com/build/ci/github-actions/
+  #   Chaque nouveau job dépend (directement ou non) de lint / unit-tests : il est donc sauté avec
+  #   eux sur une PR équipe/doc. Ajoutez-le aussi dans les needs de ci-ok.
+
+  # Job unique à rendre obligatoire dans la protection de main (séquence 2).
+  ci-ok:
+    if: always()
+    needs: [changes, lint, unit-tests]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Tous les jobs requis sont verts
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+          CHANGES: ${{ needs.changes.result }}
+          CODE: ${{ needs.changes.outputs.code }}
+        run: |
+          echo "Résultats : $RESULTS"
+          [ "$CHANGES" = success ] || exit 1
+          if [ "$CODE" = false ]; then
+            echo "PR équipe/doc uniquement : lint, tests, build… non requis"
+            exit 0
+          fi
+          for r in $RESULTS; do [ "$r" = "success" ] || exit 1; done

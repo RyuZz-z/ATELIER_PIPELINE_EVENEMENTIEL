@@ -1,0 +1,139 @@
+# Déploiement « production » sur Docker Swarm : ./scripts/swarm-up.sh
+# (docker stack deploy ignore `build:` : les images viennent de la registry localhost:5000)
+# Propriétaire : rôle Plateforme (voir .github/CODEOWNERS)
+
+x-aws-env: &aws-env
+  AWS_ENDPOINT_URL: http://floci:4566
+  AWS_DEFAULT_REGION: us-east-1
+  BUCKET_NAME: uploads
+  QUEUE_NAME: jobs
+  TABLE_NAME: results
+  # Pas d'AWS_ACCESS_KEY_ID ici : les identifiants arrivent par Docker secrets
+
+services:
+  floci:
+    image: floci/floci:2.6.0
+    environment:
+      FLOCI_HOSTNAME: floci
+      FLOCI_STORAGE_MODE: persistent
+      FLOCI_STORAGE_PERSISTENT_PATH: /app/data
+    volumes:
+      - floci-data:/app/data
+    networks: [back]
+
+  init:
+    image: amazon/aws-cli:2.43.1
+    entrypoint: ["bash", "/init/init-aws.sh"]
+    environment: *aws-env
+    configs:
+      - source: init_script
+        target: /init/init-aws.sh
+    # TODO(infra): l'init a besoin des mêmes secrets que l'API
+    networks: [back]
+    deploy:
+      mode: replicated-job             # tâche ponctuelle : s'exécute puis s'arrête
+      restart_policy:
+        condition: on-failure          # Floci pas encore prêt ? on réessaie
+        delay: 5s
+        max_attempts: 20
+
+  api:
+    image: ${REGISTRY:-localhost:5000}/pipeline-api:${TAG:-1.0.0}
+    environment: *aws-env
+    ports:
+      - "8000:8000"
+    networks: [front, back]
+    # TODO(infra): consommer les secrets aws_access_key_id et aws_secret_access_key,
+    #   durcir le conteneur (cap_drop, read_only + tmpfs /tmp) et ajouter un bloc deploy :
+    #   2 replicas, update_config (parallelism 1, delay 10s, failure_action rollback,
+    #   order start-first, monitor 30s), rollback_config, restart_policy.
+    #   Doc : https://docs.docker.com/reference/compose-file/deploy/
+
+  worker:
+    image: ${REGISTRY:-localhost:5000}/pipeline-worker:${TAG:-1.0.0}
+    environment: *aws-env
+    networks: [back]
+    stop_grace_period: 15s
+    # TODO(infra): secrets, durcissement et 2 replicas (SQS répartit les messages)
+
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    configs:
+      - source: prometheus_config
+        target: /etc/prometheus/prometheus.yml
+    volumes:
+      - prometheus-data:/prometheus
+    ports:
+      - "9090:9090"
+    networks: [front, back]
+
+  grafana:
+    image: grafana/grafana:13.3.2
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+    configs:
+      - {source: grafana_datasource, target: /etc/grafana/provisioning/datasources/datasource.yml}
+      - {source: grafana_dashboards, target: /etc/grafana/provisioning/dashboards/dashboards.yml}
+      - {source: grafana_dashboard_pipeline, target: /var/lib/grafana/dashboards/pipeline.json}
+    volumes:
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "3000:3000"
+    networks: [front]
+
+  portainer:
+    image: portainer/portainer-ce:2.45.4
+    command: ["-H", "unix:///var/run/docker.sock"]
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - portainer-data:/data
+    ports:
+      - "9000:9000"
+    networks: [front]
+    deploy:
+      placement:
+        constraints: [node.role == manager]
+
+# Les fichiers de config sont envoyés au Swarm (docker config) : pas de bind mount
+# Un config Swarm est immuable : son nom inclut un hash du contenu (CFG_HASH, calculé par
+# swarm-up.sh) pour que chaque modification crée un nouveau config au lieu d'une erreur.
+configs:
+  init_script:
+    name: init_script_${CFG_HASH:-v1}
+    file: ./infra/init/init-aws.sh
+  prometheus_config:
+    name: prometheus_config_${CFG_HASH:-v1}
+    file: ./observability/prometheus/prometheus.swarm.yml
+  grafana_datasource:
+    name: grafana_datasource_${CFG_HASH:-v1}
+    file: ./observability/grafana/provisioning/datasources/datasource.yml
+  grafana_dashboards:
+    name: grafana_dashboards_${CFG_HASH:-v1}
+    file: ./observability/grafana/provisioning/dashboards/dashboards.yml
+  grafana_dashboard_pipeline:
+    name: grafana_dashboard_pipeline_${CFG_HASH:-v1}
+    file: ./observability/grafana/dashboards/pipeline.json
+
+# Les secrets n'existent qu'en mode Swarm : créés par swarm-up.sh (docker secret create)
+secrets:
+  aws_access_key_id:
+    external: true
+  aws_secret_access_key:
+    external: true
+
+networks:
+  front:
+    driver: overlay
+    attachable: true
+  back:
+    driver: overlay
+    attachable: true
+
+volumes:
+  floci-data:
+  prometheus-data:
+  grafana-data:
+  portainer-data:

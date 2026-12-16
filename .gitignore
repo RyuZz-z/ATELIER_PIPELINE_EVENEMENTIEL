@@ -1,0 +1,13 @@
+dist/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.venv/
+*.tar
+.env
+rapports/
+# sauvegardes d'éditeurs (nano, vim, emacs)
+*.save
+*.swp
+*~

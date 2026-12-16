@@ -1,0 +1,9 @@
+# Charge automatiquement tous les dashboards JSON du dossier monté
+apiVersion: 1
+providers:
+  - name: pipeline
+    folder: Pipeline
+    type: file
+    allowUiUpdates: true
+    options:
+      path: /var/lib/grafana/dashboards

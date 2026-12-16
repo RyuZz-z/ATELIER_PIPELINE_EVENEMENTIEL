@@ -1,0 +1,34 @@
+# Quand main change (ex. : la dernière PR d'équipe est mergée) ou qu'une issue est créée
+# (ex. : « Constituer l'équipe » créée après les PR qui la référencent), relance le check
+# `hygiene` des PR ouvertes qui étaient rouges : il relit l'état actuel de main et des issues.
+# Propriétaire : rôle CI & Ops (voir .github/CODEOWNERS)
+name: hygiene-rerun
+
+on:
+  push:
+    branches: [main]
+  issues:
+    types: [opened, reopened]
+
+permissions:
+  actions: write
+  pull-requests: read
+
+jobs:
+  rerun:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Relancer pr-hygiene en échec sur les PR ouvertes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          for sha in $(gh pr list -R "$REPO" --state open --json headRefOid --jq '.[].headRefOid'); do
+            run=$(gh run list -R "$REPO" --workflow pr-hygiene.yml --commit "$sha" -L 1 \
+              --json databaseId,conclusion --jq '.[] | select(.conclusion == "failure") | .databaseId')
+            if [ -n "$run" ]; then
+              echo "Relance du run $run (commit $sha)"
+              gh run rerun "$run" -R "$REPO" || echo "::warning::Relance impossible pour le run $run"
+            fi
+          done
+          echo "✅ Terminé"

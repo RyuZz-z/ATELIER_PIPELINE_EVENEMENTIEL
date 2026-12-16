@@ -1,0 +1,4 @@
+# Seuls worker.py et requirements.txt sont utiles dans l'image
+**
+!worker.py
+!requirements.txt

@@ -1,0 +1,5 @@
+Pipeline événementiel — fichier de test de bout en bout.
+L'API dépose ce fichier dans S3 et publie un message dans SQS.
+Le worker le lit, compte les lignes, les mots et les octets,
+puis calcule son empreinte SHA-256 et écrit le résultat dans DynamoDB.
+Si vous lisez ceci dans /status, toute l'équipe a bien travaillé !
