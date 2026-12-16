@@ -16,7 +16,7 @@
 
 | Login GitHub | Rôle(s) | Prénom Nom |
 |---|---|---|
-| @LOGIN_WORKER | Worker | <nom prénom> |
+| @selyanboudia92-afk | Worker | Selyan Boudia |
 
 ### Rôle 3 — Plateforme
 
