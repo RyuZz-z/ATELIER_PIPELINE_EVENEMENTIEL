@@ -13,9 +13,9 @@
 /worker/                 @LOGIN_WORKER
 
 # Rôle 3 — Plateforme
-/infra/                  @LOGIN_INFRA
-/compose.yml             @LOGIN_INFRA
-/stack.yml               @LOGIN_INFRA
+/infra/                  @sangfatoumata
+/compose.yml             @sangfatoumata
+/stack.yml               @sangfatoumata
 
 # Rôle 4 — CI & Ops
 /.github/workflows/      @LOGIN_OPS
