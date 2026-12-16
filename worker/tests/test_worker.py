@@ -87,3 +87,48 @@ def test_sigterm_stops_loop():
     worker.running = True
     worker.stop(15, None)
     assert worker.running is False
+
+
+def queue_is_empty(sqs, url):
+    attrs = sqs.get_queue_attributes(QueueUrl=url, AttributeNames=["All"])["Attributes"]
+    return attrs["ApproximateNumberOfMessages"] == "0" and attrs["ApproximateNumberOfMessagesNotVisible"] == "0"
+
+
+def test_missing_object_message_is_deleted(aws_env):
+    s3, sqs, url, table = aws_env
+    msg = send_and_receive(sqs, url, json.dumps({"job_id": "j3", "bucket": "uploads", "key": "j3/absent"}))
+    worker.handle(msg, sqs, url, s3, table)
+    assert queue_is_empty(sqs, url)  # erreur définitive : pas de retry inutile
+
+
+def test_message_without_key_is_retried(aws_env):
+    s3, sqs, url, table = aws_env
+    msg = send_and_receive(sqs, url, json.dumps({"job_id": "j4"}))
+    worker.handle(msg, sqs, url, s3, table)
+    assert sqs.receive_message(QueueUrl=url)["Messages"][0]["Body"] == json.dumps({"job_id": "j4"})
+    assert "Item" not in table.get_item(Key={"job_id": "j4"})
+
+
+def test_done_item_keeps_submitted_at_and_sha256(aws_env):
+    s3, sqs, url, table = aws_env
+    data = bytes(range(256))  # fichier binaire
+    s3.put_object(Bucket="uploads", Key="j5/b.bin", Body=data)
+    body = {"job_id": "j5", "bucket": "uploads", "key": "j5/b.bin", "submitted_at": "2026-01-01T00:00:00Z"}
+    worker.handle(send_and_receive(sqs, url, json.dumps(body)), sqs, url, s3, table)
+    item = table.get_item(Key={"job_id": "j5"})["Item"]
+    assert item["status"] == "DONE"
+    assert item["sha256"] == hashlib.sha256(data).hexdigest()
+    assert item["submitted_at"] == "2026-01-01T00:00:00Z"
+    assert item["processed_at"].endswith("Z")
+
+
+def test_metrics_are_incremented(aws_env):
+    s3, sqs, url, table = aws_env
+    ok_before = worker.JOBS_PROCESSED._value.get()
+    ko_before = worker.JOBS_FAILED._value.get()
+    s3.put_object(Bucket="uploads", Key="j6/c.txt", Body=b"x\n")
+    worker.handle(send_and_receive(sqs, url, json.dumps({"job_id": "j6", "bucket": "uploads", "key": "j6/c.txt"})),
+                  sqs, url, s3, table)
+    worker.handle(send_and_receive(sqs, url, "pas du JSON"), sqs, url, s3, table)
+    assert worker.JOBS_PROCESSED._value.get() == ok_before + 1
+    assert worker.JOBS_FAILED._value.get() == ko_before + 1
