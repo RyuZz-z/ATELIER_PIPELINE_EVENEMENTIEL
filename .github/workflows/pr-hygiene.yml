@@ -81,7 +81,7 @@ jobs:
               pr | none)
                 echo "Issues ouvertes de $REPO :"
                 gh issue list -R "$REPO" --state open -L 20 --json number,title --jq '.[] | "  #\(.number) \(.title)"' || true
-                echo "Pas d'issue « Constituer l'équipe » ? Créez-la (README 0.1, étape 5), puis corrigez la description :"
+                echo "Pas d'issue « Constituer l'équipe » ? Créez-la (README 0.1, étape 4), puis corrigez la description :"
                 echo "  gh pr edit ${PR_NUMBER} --body \"Refs #<numéro de l'issue>\"   (le check repart tout seul)" ;;
             esac
           done
@@ -175,7 +175,8 @@ jobs:
           # Un membre inscrit dont la ligne de EQUIPE.md passe à un autre login (second compte, compte d'un tiers…) :
           # ses PR et reviews restent sous l'ancien login, et la note en dépend. Départ réel : « Retire @login ».
           equipe_logins() {
-            grep -E "^$1\|" | grep -Eo '^.\|[[:space:]]*@[A-Za-z0-9-]+' | grep -Eo '@[A-Za-z0-9-]+' \
+            # « _ » inclus : sinon @LOGIN_INFRA devient @LOGIN et passe pour un vrai membre
+            grep -E "^$1[|]" | grep -Eo '^.[|][[:space:]]*@[A-Za-z0-9_-]+' | grep -Eo '@[A-Za-z0-9_-]+' \
               | grep -v '^@LOGIN_' | lower | sort -u || true
           }
           old=$(git diff "$BASE"...HEAD -- EQUIPE.md | equipe_logins '-')
