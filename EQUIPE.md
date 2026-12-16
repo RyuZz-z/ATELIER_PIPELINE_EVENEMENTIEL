@@ -10,7 +10,7 @@
 
 | Login GitHub | Rôle(s) | Prénom Nom |
 |---|---|---|
-| @LOGIN_API | API | <nom prénom> |
+| @BernHardinhoOo | API | Matteo Savary |
 
 ### Rôle 2 — Worker
 
