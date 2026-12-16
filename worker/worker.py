@@ -79,7 +79,8 @@ def compute_stats(data):
 
 
 def now_iso():
-    return datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
+    """Horodatage UTC ISO 8601, même format que `submitted_at` écrit par l'API."""
+    return datetime.now(UTC).isoformat()
 
 
 def process(body, s3, table):
@@ -100,7 +101,7 @@ def process(body, s3, table):
     item = {
         "job_id": job_id,
         "status": "DONE",
-        "filename": key.rsplit("/", 1)[-1],
+        "filename": msg.get("filename") or key.rsplit("/", 1)[-1],  # nom d'origine envoyé par l'API
         **compute_stats(data),
         "processed_at": now_iso(),
     }
@@ -120,7 +121,7 @@ def mark_failed(body, error, table):
             "job_id": msg["job_id"],
             "status": "FAILED",
             "error": error,
-            "filename": key.rsplit("/", 1)[-1],
+            "filename": msg.get("filename") or key.rsplit("/", 1)[-1],
             "processed_at": now_iso(),
         }
         if msg.get("submitted_at"):

@@ -1,6 +1,7 @@
 """Tests unitaires du worker : AWS est simulé par moto, Floci n'est pas nécessaire."""
 
 import hashlib
+from datetime import datetime
 import json
 import os
 import sys
@@ -119,7 +120,7 @@ def test_done_item_keeps_submitted_at_and_sha256(aws_env):
     assert item["status"] == "DONE"
     assert item["sha256"] == hashlib.sha256(data).hexdigest()
     assert item["submitted_at"] == "2026-01-01T00:00:00Z"
-    assert item["processed_at"].endswith("Z")
+    assert datetime.fromisoformat(item["processed_at"]).tzinfo is not None
 
 
 def test_metrics_are_incremented(aws_env):
@@ -132,3 +133,13 @@ def test_metrics_are_incremented(aws_env):
     worker.handle(send_and_receive(sqs, url, "pas du JSON"), sqs, url, s3, table)
     assert worker.JOBS_PROCESSED._value.get() == ok_before + 1
     assert worker.JOBS_FAILED._value.get() == ko_before + 1
+
+
+def test_filename_from_api_message_is_kept(aws_env):
+    s3, sqs, url, table = aws_env
+    s3.put_object(Bucket="uploads", Key="j7/rapport_stage.txt", Body=b"x\n")
+    body = {"job_id": "j7", "bucket": "uploads", "key": "j7/rapport_stage.txt", "filename": "rapport_stage.txt",
+            "submitted_at": "2026-01-01T00:00:00+00:00"}
+    worker.handle(send_and_receive(sqs, url, json.dumps(body)), sqs, url, s3, table)
+    item = table.get_item(Key={"job_id": "j7"})["Item"]
+    assert (item["status"], item["filename"]) == ("DONE", "rapport_stage.txt")
