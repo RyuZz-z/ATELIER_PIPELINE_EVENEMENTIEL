@@ -28,7 +28,7 @@
 
 | Login GitHub | Rôle(s) | Prénom Nom |
 |---|---|---|
-| @LOGIN_OPS | CI & Ops | <nom prénom> |
+| @RyuZz-z | CI & Ops | Glouzouic Mateo |
 
 <!--
 Règles :
