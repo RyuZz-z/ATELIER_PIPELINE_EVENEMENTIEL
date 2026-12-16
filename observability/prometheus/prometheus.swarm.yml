@@ -8,4 +8,19 @@ scrape_configs:
     static_configs:
       - targets: ["localhost:9090"]
 
-  # TODO(ops): mêmes jobs que prometheus.yml, mais avec les noms tasks.api et tasks.worker
+  # En Swarm, `tasks.<service>` renvoie l'IP de chaque replica (le nom du service ne donne que la VIP).
+  - job_name: api
+    metrics_path: /metrics
+    dns_sd_configs:
+      - names: ["tasks.api"]
+        type: A
+        port: 8000
+        refresh_interval: 15s
+
+  - job_name: worker
+    metrics_path: /metrics
+    dns_sd_configs:
+      - names: ["tasks.worker"]
+        type: A
+        port: 9100
+        refresh_interval: 15s
