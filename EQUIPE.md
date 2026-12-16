@@ -22,7 +22,7 @@
 
 | Login GitHub | Rôle(s) | Prénom Nom |
 |---|---|---|
-| @LOGIN_INFRA | Plateforme | <nom prénom> |
+| @sangfatoumata | Plateforme | Sangare Fatoumata |
 
 ### Rôle 4 — CI & Ops
 
